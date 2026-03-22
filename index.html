@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>鋼材排料系統（最終版）</title>
+
+<style>
+body{font-family:Arial;padding:10px;font-size:18px;}
+button{width:100%;padding:12px;font-size:20px;margin:5px 0;}
+input{width:100%;font-size:18px;padding:6px;}
+
+.bar{
+display:flex;
+height:40px;
+border:2px solid #333;
+margin:10px 0;
+}
+
+.seg{
+color:#fff;
+display:flex;
+align-items:center;
+justify-content:center;
+font-size:12px;
+border-right:2px solid #fff;
+}
+
+.seg:last-child{border-right:none;}
+.waste{background:#555;}
+
+.stock{
+display:flex;
+gap:10px;
+flex-wrap:wrap;
+margin:10px 0;
+}
+</style>
+</head>
+
+<body>
+
+<h2>📦 鋼材排料（最佳化）</h2>
+
+<table id="tbl">
+<tr><th>長度(mm)</th><th>數量</th></tr>
+<tr>
+<td><input value="2950"></td>
+<td><input value="4"></td>
+</tr>
+</table>
+
+<button onclick="addRow()">＋新增</button>
+
+切割損耗：<input id="kerf" value="3">
+
+<h3>母材</h3>
+<div class="stock">
+<label><input type="checkbox" value="6000" checked>6m</label>
+<label><input type="checkbox" value="8000">8m</label>
+<label><input type="checkbox" value="9000">9m</label>
+<label><input type="checkbox" value="10000">10m</label>
+<label><input type="checkbox" value="12000">12m</label>
+<label><input type="checkbox" value="13000">13m</label>
+</div>
+
+<button onclick="calc()">🔥 計算</button>
+
+<hr>
+
+<div id="out"></div>
+
+<script>
+
+function addRow(){
+let t=document.getElementById("tbl");
+let r=t.insertRow();
+r.innerHTML='<td><input></td><td><input></td>';
+}
+
+function getStock(){
+let c=document.querySelectorAll("input[type=checkbox]:checked");
+let s=[];
+c.forEach(x=>s.push(parseInt(x.value)));
+return s;
+}
+
+function calc(){
+
+let tbl=document.getElementById("tbl");
+let kerf=parseFloat(document.getElementById("kerf").value)||0;
+let stock=getStock();
+
+let base=[];
+
+for(let i=1;i<tbl.rows.length;i++){
+let l=parseFloat(tbl.rows[i].cells[0].children[0].value);
+let q=parseInt(tbl.rows[i].cells[1].children[0].value);
+
+for(let j=0;j<q;j++) base.push(l);
+}
+
+base.sort((a,b)=>b-a);
+
+// DP
+function dp(list,max){
+let dp=new Array(max+1).fill(null);
+dp[0]=[];
+
+for(let v of list){
+for(let i=max;i>=0;i--){
+if(!dp[i]) continue;
+
+let extra=dp[i].length>0?kerf:0;
+let next=i+v+extra;
+
+if(next>max) continue;
+
+let c=[...dp[i],v];
+
+if(!dp[next]||c.length>dp[next].length){
+dp[next]=c;
+}
+}
+}
+
+for(let i=max;i>=0;i--){
+if(dp[i]) return dp[i];
+}
+return [];
+}
+
+// 全域最佳
+let arr=[...base];
+let result=[];
+
+while(arr.length){
+
+let best=null;
+
+for(let s of stock){
+
+let group=dp(arr,s);
+if(!group.length) continue;
+
+let used=group.reduce((a,b)=>a+b,0);
+let cuts=group.length-1;
+
+let unitLen = used + kerf*cuts;
+let count = Math.floor((s+kerf)/(unitLen+kerf));
+if(count<1) count=1;
+
+let totalUsed = count*unitLen + kerf*(count-1);
+let remain = s-totalUsed;
+
+let score=-remain;
+
+if(!best||score>best.score){
+best={len:s,group,count,remain,score};
+}
+}
+
+if(!best) break;
+
+result.push(best);
+
+// 扣料
+for(let c=0;c<best.count;c++){
+best.group.forEach(v=>{
+let i=arr.indexOf(v);
+if(i>-1) arr.splice(i,1);
+});
+}
+}
+
+// 🔥 合併相同方案
+let merge={};
+
+result.forEach(r=>{
+let key=r.len+"|"+r.group.join(",");
+
+if(!merge[key]){
+merge[key]={len:r.len,group:r.group,count:0,remain:r.remain};
+}
+
+merge[key].count+=r.count;
+});
+
+// 🔥 輸出
+let html="";
+let totalWaste=0;
+
+for(let k in merge){
+
+let r=merge[k];
+totalWaste+=r.remain;
+
+// 統計
+let map={};
+r.group.forEach(v=>{
+map[v]=(map[v]||0)+1;
+});
+
+let txt=[];
+for(let k2 in map){
+txt.push((k2/1000).toFixed(2)+"×"+map[k2]);
+}
+
+html+="<b>"+txt.join("+")+"支 = "+r.count+"組（"+(r.len/1000)+"M）</b>";
+
+html+='<div class="bar" style="width:'+(r.len/13000*100)+'%;">';
+
+r.group.forEach((v,idx)=>{
+html+='<div class="seg" style="width:'+(v/r.len*100)+'%;background:#2ecc71;">'+(v/1000).toFixed(2)+'</div>';
+
+if(idx<r.group.length-1){
+html+='<div style="width:'+(kerf/r.len*100)+'%;background:#000;height:100%;"></div>';
+}
+});
+
+if(r.remain>0){
+html+='<div class="seg waste" style="width:'+(r.remain/r.len*100)+'%;">'+(r.remain/1000).toFixed(2)+'</div>';
+}
+
+html+='</div><br>';
+}
+
+html+="<h3>總剩料："+(totalWaste/1000).toFixed(2)+" m</h3>";
+
+document.getElementById("out").innerHTML=html;
+}
+
+</script>
+
+</body>
+</html>
